@@ -1,16 +1,3 @@
-cd "c:\Users\Ayush Chaurasia\OneDrive\Documents\Default Project\phishguard-ai\backend"
-..\.venv\Scripts\python.exe -m uvicorn api.main:app --reload --port 8001
-
-
-
-
-cd "c:\Users\Ayush Chaurasia\OneDrive\Documents\Default Project\phishguard-ai\frontend"
-npm run dev
-
-
-
-
-
 # PhishGuard AI
 
 Autonomous Phishing Investigation, Threat Intelligence, and Cyber Defense Platform.
@@ -202,5 +189,6 @@ Start with [`docs/README.md`](docs/README.md):
 * **Background workers** (Celery) and **Alembic migrations** are not implemented yet.
 * **Admin subpages, campaigns view, and threat graph** (`/admin/*`, `/intelligence/campaigns`, `/intelligence/graph`) are currently scaffolded placeholders.
 * **Keep `.env` and `.env.local` local**—never commit generated secrets or API keys.
-#   P h i s h - G u a r d  
+#   P h i s h - G u a r d 
+ 
  

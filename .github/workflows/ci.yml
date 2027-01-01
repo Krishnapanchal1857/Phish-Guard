@@ -1,0 +1,176 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Least privilege: CI only reads the repository. No workflow here deploys.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22"
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  backend:
+    name: Backend (ruff + pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install backend with dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Ruff lint
+        run: ruff check .
+
+      - name: Pytest
+        env:
+          APP_ENV: test
+        run: pytest -q
+
+  frontend:
+    name: Frontend (typecheck + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        env:
+          # Public, non-secret build-time configuration only.
+          NEXT_PUBLIC_API_BASE_URL: http://localhost:8000/api/v1
+          NEXT_PUBLIC_APP_ENV: ci
+          NEXT_PUBLIC_FEATURE_THREAT_GRAPH: "true"
+          NEXT_PUBLIC_FEATURE_AWARENESS: "true"
+        run: npm run build
+
+  ml-models:
+    name: ML models (optional, synthetic pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # The ML workstream is gated on licensed datasets; this job is a no-op
+      # until ml-models contains an installable Python project and tests.
+      - name: Run synthetic ML tests when present
+        working-directory: ml-models
+        run: |
+          set -euo pipefail
+          if [ -f pyproject.toml ]; then
+            python -m pip install --upgrade pip
+            if ! pip install -e ".[dev]" 2>/dev/null; then
+              pip install -e .
+            fi
+          elif [ -f requirements.txt ]; then
+            python -m pip install --upgrade pip
+            pip install -r requirements.txt
+            pip install pytest
+          else
+            echo "ml-models: no pyproject.toml or requirements.txt yet; skipping."
+            exit 0
+          fi
+          if find . -type f -name 'test_*.py' -not -path './.venv/*' | grep -q .; then
+            pytest -q
+          else
+            echo "ml-models: no tests yet; skipping pytest."
+          fi
+
+  infra:
+    name: Infra (compose, YAML/JSON, scripts, extension)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install validation-only tooling
+        run: python -m pip install --upgrade pip pyyaml
+
+      - name: Compile Python scripts
+        run: python -m py_compile scripts/*.py
+
+      - name: Validate infrastructure files (YAML, JSON, JS syntax, icons)
+        run: python scripts/validate_infra.py
+
+      - name: Heuristic secret scan
+        run: python scripts/verify_no_secrets.py
+
+      # The env file is generated ephemerally in the runner and never committed;
+      # `docker compose config` only checks interpolation and schema (no daemon needed).
+      - name: Validate compose files render
+        run: |
+          set -euo pipefail
+          ENV_FILE="$RUNNER_TEMP/ci-compose.env"
+          python scripts/generate_local_secrets.py --write-env --path "$ENV_FILE"
+          docker compose --env-file "$ENV_FILE" -f docker-compose.yml config --quiet
+          docker compose --env-file "$ENV_FILE" -f infrastructure/docker/docker-compose.apps.yml config --quiet
+          echo "Both compose files rendered successfully."
+
+      - name: Extension unit tests
+        run: node --test browser-extension/tests/
+
+  # Aggregated status check for branch protection (enable after the first run).
+  ci-status:
+    name: CI status
+    if: always()
+    needs: [backend, frontend, ml-models, infra]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if any required job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - name: All jobs passed or were intentionally skipped
+        run: echo "All CI jobs completed successfully."

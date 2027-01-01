@@ -202,3 +202,5 @@ Start with [`docs/README.md`](docs/README.md):
 * **Background workers** (Celery) and **Alembic migrations** are not implemented yet.
 * **Admin subpages, campaigns view, and threat graph** (`/admin/*`, `/intelligence/campaigns`, `/intelligence/graph`) are currently scaffolded placeholders.
 * **Keep `.env` and `.env.local` local**—never commit generated secrets or API keys.
+#   P h i s h - G u a r d  
+ 
